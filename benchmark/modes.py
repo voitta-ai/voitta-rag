@@ -483,6 +483,52 @@ def build_voitta_rag(config, repo_root, question, index=None):
     return retval
 
 
+def build_graphify(config, repo_root, question):
+    """Graph context from a prebuilt graphify graph (hq#108).
+
+    The graph is built ahead of the run, over a copy of the benchmark's file set
+    that sits outside the repo under test. `cce` and the judge read `repo_root`
+    with glob and grep, so a `graphify-out/` inside it would hand the graph to
+    the control arm.
+
+    The context is GRAPH_REPORT.md verbatim plus `graphify query` output for the
+    question. Query nodes carry `src=<repo-relative path> loc=L<n>`, which is what
+    the answering model has to cite from; no source text is included.
+    """
+    out_dir = os.path.expanduser(config["graphify_out_dir"])
+    with open(os.path.join(out_dir, "GRAPH_REPORT.md"), "r") as handle:
+        report = handle.read()
+
+    query = subprocess.run(
+        [
+            config["graphify_bin"],
+            "query",
+            question["text"],
+            "--graph",
+            os.path.join(out_dir, "graph.json"),
+            "--budget",
+            str(config["graphify_query_budget"]),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if query.returncode != 0:
+        raise RuntimeError(
+            "graphify query failed ({0}): {1}".format(
+                query.returncode, query.stderr.strip()
+            )
+        )
+    assert "NODE " in query.stdout, "graphify query matched no nodes"
+
+    retval = (
+        "graphify graph report:\n\n"
+        + report
+        + "\n\ngraphify query result for the question:\n\n"
+        + query.stdout
+    )
+    return retval
+
+
 BUILDERS = {
     "baseline": build_baseline,
     "llm-tldr": build_llm_tldr,
@@ -493,6 +539,7 @@ BUILDERS = {
     "caveman-compression": build_caveman_compression,
     "repomix-caveman": build_repomix_caveman,
     "llm-tldr-then-voitta-rag": build_llm_tldr_then_voitta_rag,
+    "graphify": build_graphify,
 }
 
 # Modes answered by an agentic tool loop rather than an injected context string.

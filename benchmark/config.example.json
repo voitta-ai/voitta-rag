@@ -65,5 +65,8 @@
   "repomix_tmp_dir": "/tmp",
   "caveman_compression_dir": "~/g/git.voitta/caveman-compression",
   "caveman_python": ".venv/bin/python3",
-  "cce_max_iterations": 40
+  "cce_max_iterations": 40,
+  "graphify_bin": "graphify",
+  "graphify_out_dir": "~/g/git/jsoup-graphify/graphify-out",
+  "graphify_query_budget": 8000
 }
