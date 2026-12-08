@@ -499,11 +499,26 @@ def build_graphify(config, repo_root, question):
     with open(os.path.join(out_dir, "GRAPH_REPORT.md"), "r") as handle:
         report = handle.read()
 
+    result = _graphify_query(config, question["text"])
+    assert "NODE " in result, "graphify query matched no nodes"
+
+    retval = (
+        "graphify graph report:\n\n"
+        + report
+        + "\n\ngraphify query result for the question:\n\n"
+        + result
+    )
+    return retval
+
+
+def _graphify_query(config, text):
+    """`graphify query` over the prebuilt graph; returns its stdout."""
+    out_dir = os.path.expanduser(config["graphify_out_dir"])
     query = subprocess.run(
         [
             config["graphify_bin"],
             "query",
-            question["text"],
+            text,
             "--graph",
             os.path.join(out_dir, "graph.json"),
             "--budget",
@@ -518,14 +533,44 @@ def build_graphify(config, repo_root, question):
                 query.returncode, query.stderr.strip()
             )
         )
-    assert "NODE " in query.stdout, "graphify query matched no nodes"
+    retval = query.stdout
+    return retval
 
-    retval = (
-        "graphify graph report:\n\n"
-        + report
-        + "\n\ngraphify query result for the question:\n\n"
-        + query.stdout
-    )
+
+def build_graphify_report(config, repo_root, question):
+    """Seed for `graphify-then-cce`: GRAPH_REPORT.md only.
+
+    The verbatim question seeds `graphify query` on stopwords (hq#108), so the
+    agentic arm gets the report and a `graphify_query` tool and chooses its own
+    query terms.
+    """
+    out_dir = os.path.expanduser(config["graphify_out_dir"])
+    with open(os.path.join(out_dir, "GRAPH_REPORT.md"), "r") as handle:
+        report = handle.read()
+    retval = "graphify graph report:\n\n" + report
+    return retval
+
+
+GRAPHIFY_QUERY_TOOL = {
+    "name": "graphify_query",
+    "description": (
+        "Traverse a prebuilt knowledge graph of the repository (classes, methods, "
+        "imports, calls, references, and concepts from the project docs). The "
+        "query is matched against node names, so pass symbol or concept names "
+        "rather than a sentence. Returns matching nodes with their source file "
+        "and line, and the edges between them. Edges marked INFERRED are guesses; "
+        "verify against the real files before citing."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {"query": {"type": "string"}},
+        "required": ["query"],
+    },
+}
+
+
+def run_graphify_query_tool(config, tool_input):
+    retval = _graphify_query(config, tool_input["query"])
     return retval
 
 
@@ -551,4 +596,11 @@ BUILDERS = {
 AGENTIC_MODES = {
     "cce": None,
     "llm-tldr-then-cce": build_llm_tldr,
+    "graphify-then-cce": build_graphify_report,
+}
+
+# Extra tools an agentic mode gets on top of read_file / grep / glob:
+# mode -> (tool definition, handler(config, tool_input) -> str).
+AGENTIC_EXTRA_TOOLS = {
+    "graphify-then-cce": (GRAPHIFY_QUERY_TOOL, run_graphify_query_tool),
 }

@@ -126,7 +126,7 @@ def answer_injected(client, config, prompt):
     return retval
 
 
-def answer_agentic(client, config, repo_root, prompt):
+def answer_agentic(client, config, repo_root, prompt, extra_tool=None):
     """Answer by exploring the repo with read-only tools instead of injected context.
 
     Tokens are summed across every turn of the loop, so `tokens_in` for an
@@ -135,6 +135,9 @@ def answer_agentic(client, config, repo_root, prompt):
     what the strategy actually costs to answer one question.
     """
     messages = [{"role": "user", "content": prompt}]
+    tools = judge_tools.TOOLS
+    if extra_tool:
+        tools = tools + [extra_tool[0]]
     tokens_in = 0
     tokens_out = 0
     cost = 0.0
@@ -149,7 +152,7 @@ def answer_agentic(client, config, repo_root, prompt):
             max_tokens=config["answer_max_tokens"],
             thinking={"type": "adaptive"},
             output_config={"effort": config["answer_effort"]},
-            tools=judge_tools.TOOLS,
+            tools=tools,
             messages=messages,
         ) as stream:
             response = stream.get_final_message()
@@ -168,9 +171,15 @@ def answer_agentic(client, config, repo_root, prompt):
             if block.type != "tool_use":
                 continue
             tool_calls += 1
-            output, is_error = judge_tools.run_tool(
-                repo_root, block.name, block.input
-            )
+            if extra_tool and block.name == extra_tool[0]["name"]:
+                try:
+                    output, is_error = extra_tool[1](config, block.input), False
+                except Exception as error:
+                    output, is_error = "{0}: {1}".format(type(error).__name__, error), True
+            else:
+                output, is_error = judge_tools.run_tool(
+                    repo_root, block.name, block.input
+                )
             results.append(
                 {
                     "type": "tool_result",
@@ -236,7 +245,9 @@ def answer_one(client, config, repo_root, question, mode, caveman_output=False):
         prompt = prompt + CAVEMAN_OUTPUT_OVERLAY
 
     if agentic:
-        outcome = answer_agentic(client, config, repo_root, prompt)
+        outcome = answer_agentic(
+            client, config, repo_root, prompt, modes.AGENTIC_EXTRA_TOOLS.get(mode)
+        )
     else:
         outcome = answer_injected(client, config, prompt)
 
