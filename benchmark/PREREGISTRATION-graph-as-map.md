@@ -106,3 +106,26 @@ which 1.75 MB is one generated protobuf file,
 - Judge two cells first and compare their cost with the estimate before
   judging the rest.
 - `dS` and `R` are computed from the scored file by a script.
+
+## Addendum, 2026-12-10: which failed runs count
+
+Added before any answer in this test existed, with the decision-maker's
+agreement. The criteria above define one kind of failed run, the iteration
+cap. For the rest:
+
+- **Counts as a result, score 0, cost counted:** an answering run that hits
+  the iteration cap, returns an empty answer, or overflows the model's context.
+  These are the arm's own doing.
+- **Does not count, and is repeated once the cause is fixed:** an API, credit
+  or network error in an answering run, and any failure of the judge,
+  including the judge reaching its own step cap. What the failed attempt cost
+  is reported separately.
+- A repeat is the same cell: same run index, wording and configuration.
+  Nothing else is re-run.
+
+## Addendum, 2026-12-10: questions and repository confirmed
+
+The repository above and the six questions in
+`questions-relational-lot49.jsonl` as of commit `ea7b1f5` were confirmed by the
+decision-maker before any graph of the repository was built. From the graph
+build onward the questions are frozen.
