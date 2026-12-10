@@ -321,6 +321,25 @@ def main():
             if line:
                 records.append(json.loads(line))
 
+    # A cell judged against an empty question still gets scores, and they mean
+    # nothing (hq#108). Refuse the whole run before anything is spent.
+    unanswerable = sorted(
+        {
+            str(record.get("question_id"))
+            for record in records
+            if not record.get("error")
+            and record.get("raw_output")
+            and not question_text.get(record.get("question_id"), "").strip()
+        }
+    )
+    if unanswerable:
+        raise SystemExit(
+            "no question text in {0} for: {1}; pass the --questions file "
+            "these answers were produced from".format(
+                args.questions, ", ".join(unanswerable)
+            )
+        )
+
     with open(out_path, "a") as handle:
         for index, record in enumerate(records, start=1):
             label = "[{0}/{1}] {2} / {3}".format(
@@ -331,7 +350,7 @@ def main():
                 handle.write(json.dumps(record) + "\n")
                 continue
 
-            record["question_text"] = question_text.get(record["question_id"], "")
+            record["question_text"] = question_text[record["question_id"]]
             try:
                 scores = judge_one(client, config, repo_root, record)
             except Exception as error:

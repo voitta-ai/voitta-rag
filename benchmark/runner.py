@@ -122,6 +122,7 @@ def answer_injected(client, config, prompt):
         "raw_output": answer_text(response),
         "wall_time_s": round(call_seconds, 3),
         "tool_calls": 0,
+        "tool_call_counts": {},
     }
     return retval
 
@@ -142,6 +143,7 @@ def answer_agentic(client, config, repo_root, prompt, extra_tool=None):
     tokens_out = 0
     cost = 0.0
     tool_calls = 0
+    tool_call_counts = {}
     stop_reason = None
     response = None
 
@@ -171,6 +173,7 @@ def answer_agentic(client, config, repo_root, prompt, extra_tool=None):
             if block.type != "tool_use":
                 continue
             tool_calls += 1
+            tool_call_counts[block.name] = tool_call_counts.get(block.name, 0) + 1
             if extra_tool and block.name == extra_tool[0]["name"]:
                 try:
                     output, is_error = extra_tool[1](config, block.input), False
@@ -191,13 +194,13 @@ def answer_agentic(client, config, repo_root, prompt, extra_tool=None):
         messages.append({"role": "user", "content": results})
     call_seconds = time.monotonic() - call_start
 
-    # An exhausted loop has no final answer; fail the cell so it is re-run
-    # rather than scored on whatever partial text the last turn carried.
-    if stop_reason == "tool_use":
-        raise RuntimeError(
-            "agentic iteration limit ({0}) exceeded".format(
-                config.get("cce_max_iterations", 40)
-            )
+    # An exhausted loop has no final answer. Return an empty one, so the caller
+    # marks the cell failed without scoring whatever partial text the last turn
+    # carried, and so what the attempt cost stays in the record.
+    exhausted = stop_reason == "tool_use"
+    if exhausted:
+        stop_reason = "iteration_limit({0})".format(
+            config.get("cce_max_iterations", 40)
         )
 
     retval = {
@@ -205,9 +208,10 @@ def answer_agentic(client, config, repo_root, prompt, extra_tool=None):
         "tokens_out": tokens_out,
         "cost_usd": round(cost, 6),
         "stop_reason": stop_reason,
-        "raw_output": answer_text(response) if response else "",
+        "raw_output": answer_text(response) if response and not exhausted else "",
         "wall_time_s": round(call_seconds, 3),
         "tool_calls": tool_calls,
+        "tool_call_counts": tool_call_counts,
     }
     return retval
 
@@ -267,6 +271,7 @@ def answer_one(client, config, repo_root, question, mode, caveman_output=False):
         "cost_usd": outcome["cost_usd"],
         "stop_reason": outcome["stop_reason"],
         "tool_calls": outcome["tool_calls"],
+        "tool_call_counts": outcome["tool_call_counts"],
         "raw_output": outcome["raw_output"],
         "ran_at": datetime.now(timezone.utc).isoformat(),
     }
@@ -291,6 +296,12 @@ def main():
             "apply the output-side compression overlay; orthogonal to the "
             "mode, so any tokens-in mode can be run in both output styles"
         ),
+    )
+    parser.add_argument(
+        "--run-index",
+        type=int,
+        default=None,
+        help="recorded on every cell, to tell repeated runs of one cell apart",
     )
     args = parser.parse_args()
 
@@ -368,6 +379,7 @@ def main():
                                 record["cost_usd"],
                             )
                         )
+                record["run_index"] = args.run_index
                 handle.write(json.dumps(record) + "\n")
                 handle.flush()
 
