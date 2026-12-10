@@ -71,7 +71,10 @@ def build_baseline(config, repo_root, question):
     # fails loudly there; a deliberately budgeted dump still gets the banner below.
     if config.get("baseline_require_full", False):
         assert included == len(paths), f"{included} of {len(paths)}"
-        assert any(p.endswith("/Parser.java") for p in paths[:included])
+        # A file the dump must contain, so a glob that silently matches the wrong
+        # tree fails here. The default is jsoup's; other repositories set their own.
+        required = config.get("baseline_require_path_suffix", "/Parser.java")
+        assert any(p.endswith(required) for p in paths[:included]), required
 
     if included == len(paths):
         header = (
