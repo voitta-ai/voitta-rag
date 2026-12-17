@@ -236,7 +236,12 @@ class IndexedFile(Base):
     )  # The folder at which indexing was triggered
     content_hash: Mapped[str] = mapped_column(String(64), nullable=False)  # SHA-256
     file_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    # chunk_count: negative = in progress, positive = complete,
+    # 0 with parse_error set = failed (no chunks stored).
     chunk_count: Mapped[int] = mapped_column(Integer, default=0)
+    # Why the last indexing attempt failed. Also set alongside a positive
+    # chunk_count when only some PDF buckets failed. NULL after a clean index.
+    parse_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     source_created_at: Mapped[int | None] = mapped_column(Integer, nullable=True)
     source_modified_at: Mapped[int | None] = mapped_column(Integer, nullable=True)
     indexed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)

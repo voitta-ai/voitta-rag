@@ -588,6 +588,10 @@ function updateSidebar(details) {
                     'none': 'Not indexed'
                 };
                 statusValue.textContent = statusLabels[details.index_status] || 'Not indexed';
+                if (details.index_error) {
+                    statusValue.textContent += ` (${details.index_error})`;
+                }
+                statusValue.title = details.index_error || '';
             }
 
             // Hide delete button for Anamnesis (read-only)
@@ -609,7 +613,15 @@ function updateSidebar(details) {
 
             if (fileStatusValue) {
                 fileStatusValue.className = `index-status-value status-${details.index_status || 'none'}`;
-                fileStatusValue.textContent = details.index_status === 'indexed' ? 'Indexed' : 'Not indexed';
+                if (details.index_status === 'error') {
+                    fileStatusValue.textContent = `Failed: ${details.index_error || 'unknown error'}`;
+                } else {
+                    fileStatusValue.textContent = details.index_status === 'indexed' ? 'Indexed' : 'Not indexed';
+                    if (details.index_error) {
+                        fileStatusValue.textContent += ` (${details.index_error})`;
+                    }
+                }
+                fileStatusValue.title = details.index_error || '';
             }
             if (fileChunkCount) {
                 fileChunkCount.textContent = details.chunk_count ? `${details.chunk_count} chunks` : '—';

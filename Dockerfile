@@ -1,6 +1,8 @@
 FROM python:3.12-slim
 
-RUN apt-get update && apt-get install -y --no-install-recommends git openssh-client && rm -rf /var/lib/apt/lists/* \
+# libgl1 and libglib2.0-0 are needed by OpenCV inside the MinerU venv
+RUN apt-get update && apt-get install -y --no-install-recommends git openssh-client libgl1 libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/* \
     && git config --global --add safe.directory '*'
 
 WORKDIR /app
@@ -11,6 +13,18 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     python3 -c "import tomllib,pathlib;d=tomllib.loads(pathlib.Path('pyproject.toml').read_text());pathlib.Path('_deps.txt').write_text('\n'.join(d['project']['dependencies']))" \
     && pip install -r _deps.txt \
     && rm _deps.txt
+
+# MinerU (PDF parsing, including OCR of scanned pages) runs in its own venv,
+# called as a subprocess by src/voitta/services/parsers/pdf_parser.py.
+# Pinned to 3.0.9, the last MinerU release under AGPL-3.0 (later releases use
+# the MinerU Open Source License). CPU torch keeps the image smaller; models
+# download on the first PDF parse into the Hugging Face cache volume.
+RUN --mount=type=cache,target=/root/.cache/pip \
+    python3 -m venv /app/.mineru-venv \
+    && /app/.mineru-venv/bin/pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision \
+    && /app/.mineru-venv/bin/pip install "mineru[pipeline]==3.0.9" \
+    && /app/.mineru-venv/bin/python -c "from mineru.cli.common import do_parse, read_fn"
+COPY scripts/mineru_parse.py scripts/
 
 # Copy source and install package (fast — deps already cached)
 COPY src/ src/

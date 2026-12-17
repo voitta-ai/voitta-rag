@@ -119,6 +119,7 @@
                         {% else %}
                         Not indexed
                         {% endif %}
+                        {% if current_failed_count %}({{ current_failed_count }} file(s) failed to index){% endif %}
                     </span>
                     <button class="btn btn-text btn-reindex" id="btn-reindex" onclick="reindexFolder()" title="Re-scan folder for new/changed files">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="btn-icon">
