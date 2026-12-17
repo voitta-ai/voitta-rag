@@ -308,6 +308,13 @@ class SearchResult(BaseModel):
     source_url: str | None = Field(default=None, description="Original external URL (e.g. Google Docs link) if available")
 
 
+class FailedFile(BaseModel):
+    """A file whose last indexing attempt produced no chunks."""
+
+    file_path: str = Field(description="Path to the file")
+    error: str = Field(description="Why indexing failed")
+
+
 class IndexedFolderInfo(BaseModel):
     """Information about an indexed folder."""
 
@@ -316,6 +323,10 @@ class IndexedFolderInfo(BaseModel):
     file_count: int = Field(description="Number of indexed files in this folder")
     total_chunks: int = Field(description="Total chunks across all files")
     metadata: str | None = Field(description="User-added metadata/notes for the folder")
+    failed_files: list[FailedFile] = Field(
+        default_factory=list,
+        description="Files that failed to index (not searchable), with the reason",
+    )
 
 
 class FileContent(BaseModel):
@@ -557,7 +568,12 @@ def list_indexed_folders() -> list[IndexedFolderInfo]:
         for f in indexed_files:
             idx_folder = getattr(f, "index_folder", None) or f.folder_path
             if idx_folder not in folder_stats:
-                folder_stats[idx_folder] = {"file_count": 0, "total_chunks": 0}
+                folder_stats[idx_folder] = {"file_count": 0, "total_chunks": 0, "failed_files": []}
+            if f.chunk_count == 0 and f.parse_error:
+                folder_stats[idx_folder]["failed_files"].append(
+                    FailedFile(file_path=f.file_path, error=f.parse_error)
+                )
+                continue
             folder_stats[idx_folder]["file_count"] += 1
             folder_stats[idx_folder]["total_chunks"] += f.chunk_count
 
@@ -583,7 +599,9 @@ def list_indexed_folders() -> list[IndexedFolderInfo]:
             if not is_folder_active(folder_path):
                 continue
 
-            stats = folder_stats.get(folder_path, {"file_count": 0, "total_chunks": 0})
+            stats = folder_stats.get(
+                folder_path, {"file_count": 0, "total_chunks": 0, "failed_files": []}
+            )
             results.append(
                 IndexedFolderInfo(
                     folder_path=folder_path,
@@ -591,6 +609,7 @@ def list_indexed_folders() -> list[IndexedFolderInfo]:
                     file_count=stats["file_count"],
                     total_chunks=stats["total_chunks"],
                     metadata=folder_metadata.get(folder_path),
+                    failed_files=stats["failed_files"],
                 )
             )
 

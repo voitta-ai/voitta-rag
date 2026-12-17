@@ -53,12 +53,15 @@ async def _gather_file_list_data(path: str, user, fs, db, active_project=None):
         current_prefix = (path + "/") if path else ""
         prefix_len = len(current_prefix)
         result = await db.execute(
-            select(IndexedFile.file_path, IndexedFile.chunk_count, IndexedFile.file_size).where(
+            select(
+                IndexedFile.file_path, IndexedFile.chunk_count, IndexedFile.file_size,
+                IndexedFile.parse_error,
+            ).where(
                 IndexedFile.file_path.like(current_prefix + "%")
             )
         )
         folder_paths_set = set(folder_paths)
-        for file_path, chunk_count, file_size in result.all():
+        for file_path, chunk_count, file_size, parse_error in result.all():
             # Extract immediate subfolder: "parent/subfolder/deep/file.txt"
             # with prefix "parent/" → rest = "subfolder/deep/file.txt" → key = "parent/subfolder"
             rest = file_path[prefix_len:]
@@ -69,7 +72,12 @@ async def _gather_file_list_data(path: str, user, fs, db, active_project=None):
             if folder_key not in folder_paths_set:
                 continue
             if folder_key not in folder_stats:
-                folder_stats[folder_key] = {"indexed_files": 0, "total_chunks": 0, "total_size": 0}
+                folder_stats[folder_key] = {
+                    "indexed_files": 0, "failed_files": 0, "total_chunks": 0, "total_size": 0,
+                }
+            if chunk_count == 0 and parse_error:
+                folder_stats[folder_key]["failed_files"] += 1
+                continue
             folder_stats[folder_key]["indexed_files"] += 1
             # abs() because negative chunk_count = in-progress indexing
             folder_stats[folder_key]["total_chunks"] += abs(chunk_count)
@@ -80,16 +88,24 @@ async def _gather_file_list_data(path: str, user, fs, db, active_project=None):
     file_index_statuses = {}
     if file_paths:
         result = await db.execute(
-            select(IndexedFile.file_path, IndexedFile.chunk_count, IndexedFile.indexed_at).where(
+            select(
+                IndexedFile.file_path, IndexedFile.chunk_count, IndexedFile.indexed_at,
+                IndexedFile.parse_error,
+            ).where(
                 IndexedFile.file_path.in_(file_paths)
             )
         )
         for row in result.all():
             raw_count = row[1]
+            if raw_count == 0 and row[3]:
+                status_value = "error"
+            else:
+                status_value = "indexing" if raw_count < 0 else "indexed"
             file_index_statuses[row[0]] = {
-                "status": "indexing" if raw_count < 0 else "indexed",
+                "status": status_value,
                 "chunk_count": abs(raw_count),
                 "indexed_at": row[2].isoformat() if row[2] else None,
+                "error": row[3],
             }
 
     def _is_git_private(repo_url: str | None, ssh_key: str | None) -> bool:
@@ -331,12 +347,20 @@ async def browse(
 
     # Also get current folder's index status
     current_index_status = None
+    current_failed_count = 0
     if path and fs.is_dir(path):
         result = await db.execute(
             select(FolderIndexStatus).where(FolderIndexStatus.folder_path == path)
         )
         status_row = result.scalar_one_or_none()
         current_index_status = status_row.status if status_row else "none"
+        current_failed_count = (await db.execute(
+            select(func.count()).select_from(IndexedFile).where(
+                IndexedFile.file_path.like(path + "/%"),
+                IndexedFile.chunk_count == 0,
+                IndexedFile.parse_error.is_not(None),
+            )
+        )).scalar() or 0
 
     is_anamnesis = path == "Anamnesis" or path.startswith("Anamnesis/")
 
@@ -367,6 +391,7 @@ async def browse(
             "folder_enabled": folder_enabled,
             "folder_search_active": folder_search_active,
             "current_index_status": current_index_status,
+            "current_failed_count": current_failed_count,
             "projects": projects,
             "active_project_id": active_project.id,
             "is_anamnesis": is_anamnesis,

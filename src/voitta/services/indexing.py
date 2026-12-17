@@ -301,6 +301,47 @@ class IndexingService:
                 file_hash, file_size, existing, db
             )
 
+    def _record_failure(
+        self,
+        db: Session,
+        file_path: str,
+        folder_path: str,
+        index_folder: str,
+        file_hash: str,
+        file_size: int,
+        reason: str,
+    ) -> None:
+        """Mark a file as failed: chunk_count 0 with the reason in parse_error.
+
+        The row keeps the current hash, but the skip check in index_file still
+        retries it on the next sync (chunk_count 0 and nothing in Qdrant), so a
+        fixed environment heals previously failed files.
+        """
+        idx_logger.error(f"[INDEX] FAILED: {file_path}: {reason}")
+        try:
+            row = db.execute(
+                select(IndexedFile).where(IndexedFile.file_path == file_path)
+            ).scalar_one_or_none()
+            if row is None:
+                row = IndexedFile(
+                    file_path=file_path,
+                    folder_path=folder_path,
+                    index_folder=index_folder,
+                    content_hash=file_hash,
+                    file_size=file_size,
+                )
+                db.add(row)
+            row.content_hash = file_hash
+            row.file_size = file_size
+            row.index_folder = index_folder
+            row.chunk_count = 0
+            row.parse_error = reason[:2000]
+            row.updated_at = datetime.now(timezone.utc)
+            db.commit()
+        except Exception as e:
+            idx_logger.exception(f"[INDEX] EXCEPTION recording failure: {e}")
+            db.rollback()
+
     def _index_pdf_bucketed(
         self,
         abs_path: Path,
@@ -325,6 +366,8 @@ class IndexingService:
         indexed_at = datetime.now(timezone.utc).isoformat()
         total_chunks_stored = 0
         chunk_offset = 0  # Track chunk numbering across PDF buckets
+        bucket_errors: list[str] = []
+        total_buckets_seen = 0
 
         # Create/update SQLite record at START with negative chunk_count (in progress indicator)
         # Convention: negative = in progress, positive = complete
@@ -358,17 +401,24 @@ class IndexingService:
 
         try:
             for parse_result in parser.parse_in_buckets(abs_path):
+                total_buckets_seen += 1
+                bucket_meta = parse_result.metadata or {}
+                pdf_bucket_idx = bucket_meta.get('bucket_index', 0)
+                total_pdf_buckets = bucket_meta.get('total_buckets', 1)
+                bucket_label = (
+                    f"part {pdf_bucket_idx + 1}/{total_pdf_buckets}"
+                    if total_pdf_buckets > 1 else "parse"
+                )
+
                 if not parse_result.success:
                     idx_logger.error(f"[INDEX] Parse bucket FAILED: {parse_result.error}")
+                    bucket_errors.append(f"{bucket_label}: {parse_result.error}")
                     continue
 
                 if not parse_result.content.strip():
                     idx_logger.warning(f"[INDEX] Empty content in bucket")
+                    bucket_errors.append(f"{bucket_label}: no text extracted")
                     continue
-
-                bucket_meta = parse_result.metadata or {}
-                pdf_bucket_idx = bucket_meta.get('bucket_index', 0)
-                total_pdf_buckets = bucket_meta.get('total_buckets', 1)
 
                 idx_logger.info(
                     f"[INDEX] Processing PDF bucket {pdf_bucket_idx + 1}/{total_pdf_buckets}: "
@@ -380,10 +430,12 @@ class IndexingService:
                     text_chunks = self.chunker.chunk_text(parse_result.content)
                 except Exception as e:
                     idx_logger.exception(f"[INDEX] EXCEPTION chunking: {e}")
+                    bucket_errors.append(f"{bucket_label}: chunking failed: {e}")
                     continue
 
                 if not text_chunks:
                     idx_logger.warning(f"[INDEX] No text chunks from PDF bucket {pdf_bucket_idx + 1}")
+                    bucket_errors.append(f"{bucket_label}: no text chunks")
                     continue
 
                 idx_logger.info(f"[INDEX] Generated {len(text_chunks)} text chunks")
@@ -394,6 +446,7 @@ class IndexingService:
                     embeddings = self.embedder.embed_texts(texts)
                 except Exception as e:
                     idx_logger.exception(f"[INDEX] EXCEPTION embedding: {e}")
+                    bucket_errors.append(f"{bucket_label}: embedding failed: {e}")
                     continue
 
                 # Extract page info from PDF bucket metadata
@@ -447,20 +500,28 @@ class IndexingService:
                 except Exception as e:
                     idx_logger.exception(f"[INDEX] EXCEPTION storing: {e}")
                     db.rollback()
+                    bucket_errors.append(f"{bucket_label}: storing failed: {e}")
                     continue
 
         except Exception as e:
             idx_logger.exception(f"[INDEX] EXCEPTION in bucketed parsing: {e}")
-            if total_chunks_stored == 0:
-                return False, 0
+            bucket_errors.append(f"PDF processing failed: {e}")
 
         if total_chunks_stored == 0:
-            idx_logger.error(f"[INDEX] No chunks stored for: {file_path}")
+            self._record_failure(
+                db, file_path, folder_path, index_folder, file_hash, file_size,
+                "; ".join(bucket_errors) or "No text extracted",
+            )
             return False, 0
 
-        # Mark as complete (positive chunk_count)
+        # Mark as complete (positive chunk_count). If only some buckets
+        # failed, keep the reason so the gap is visible.
         try:
             db_record.chunk_count = total_chunks_stored  # Positive = complete
+            db_record.parse_error = (
+                f"{len(bucket_errors)} of {total_buckets_seen} parts failed: "
+                + "; ".join(bucket_errors)
+            )[:2000] if bucket_errors else None
             db_record.updated_at = datetime.now(timezone.utc)
             db.commit()
             idx_logger.info(f"[INDEX] SUCCESS: Indexed {total_chunks_stored} chunks for: {file_path}")
@@ -490,15 +551,21 @@ class IndexingService:
         source_url = _load_source_url(file_path, abs_path)
 
         # Parse the file
+        def fail(reason: str) -> tuple[bool, int]:
+            self._record_failure(
+                db, file_path, folder_path, index_folder, file_hash, file_size, reason
+            )
+            return False, 0
+
         try:
             parse_result = parse_file(abs_path)
         except Exception as e:
             idx_logger.exception(f"[INDEX] EXCEPTION during parsing: {e}")
-            return False, 0
+            return fail(f"Parsing failed: {e}")
 
         if not parse_result.success:
             idx_logger.error(f"[INDEX] Parse FAILED: {parse_result.error}")
-            return False, 0
+            return fail(parse_result.error or "Parsing failed")
 
         # Parser metadata may carry source_url (e.g. .gdoc stubs)
         if not source_url and parse_result.metadata.get("source_url"):
@@ -507,6 +574,7 @@ class IndexingService:
         idx_logger.info(f"[INDEX] Parse SUCCESS: {len(parse_result.content)} chars")
 
         if not parse_result.content.strip():
+            # Empty files (blank .md, empty __init__.py) are not failures.
             idx_logger.warning(f"[INDEX] Empty content after parsing")
             return False, 0
 
@@ -515,7 +583,7 @@ class IndexingService:
             chunks = self.chunker.chunk_text(parse_result.content)
         except Exception as e:
             idx_logger.exception(f"[INDEX] EXCEPTION during chunking: {e}")
-            return False, 0
+            return fail(f"Chunking failed: {e}")
 
         if not chunks:
             idx_logger.warning(f"[INDEX] No chunks generated")
@@ -530,7 +598,7 @@ class IndexingService:
             sparse_vectors = self.sparse_embedder.embed_texts(texts)
         except Exception as e:
             idx_logger.exception(f"[INDEX] EXCEPTION during embedding: {e}")
-            return False, 0
+            return fail(f"Embedding failed: {e}")
 
         # Prepare metadata
         file_name = abs_path.name
@@ -560,7 +628,7 @@ class IndexingService:
             self.vector_store.store_chunks(chunk_data, sparse_vectors=sparse_vectors)
         except Exception as e:
             idx_logger.exception(f"[INDEX] EXCEPTION storing chunks: {e}")
-            return False, 0
+            return fail(f"Storing chunks failed: {e}")
 
         # Update database record
         try:
@@ -568,6 +636,7 @@ class IndexingService:
                 existing.content_hash = file_hash
                 existing.file_size = file_size
                 existing.chunk_count = len(chunks)
+                existing.parse_error = None
                 existing.index_folder = index_folder
                 existing.source_created_at = source_created_at
                 existing.source_modified_at = source_modified_at
