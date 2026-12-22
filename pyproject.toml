@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "voitta-rag"
-version = "0.1.5"
+version = "0.1.6"
 description = "Web-based file management system with real-time monitoring"
 requires-python = ">=3.11"
 dependencies = [
@@ -33,7 +33,7 @@ dependencies = [
     "tqdm>=4.60.0",
     "torch>=2.0.0",
     # MCP server
-    "fastmcp>=0.4.0",
+    "fastmcp>=0.4.0,<4",  # 4.x removed fastmcp.tools.tool (used by mcp_server.py)
     # Remote sync connectors
     "httpx>=0.26.0",
     "google-api-python-client>=2.100.0",

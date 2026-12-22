@@ -36,6 +36,8 @@ class ItemDetailsResponse(BaseModel):
     folder_enabled: bool | None = None
     search_active: bool | None = None  # For MCP search filtering
     index_status: str | None = None
+    # Why indexing failed (file), or how many files failed (folder)
+    index_error: str | None = None
     file_type_stats: list[FileTypeStat] | None = None
     # File-specific index info (only if not is_dir)
     chunk_count: int | None = None
@@ -72,6 +74,7 @@ async def get_item_details(
     folder_enabled = None
     search_active = None
     index_status = None
+    index_error = None
     chunk_count = None
     indexed_at = None
     sync_source_type = None
@@ -112,6 +115,17 @@ async def get_item_details(
         )
         status_row = result.scalar_one_or_none()
         index_status = status_row.status if status_row else "none"
+        index_error = status_row.error_message if status_row else None
+        prefix = path + "/" if path else ""
+        failed_count = (await db.execute(
+            select(func.count()).select_from(IndexedFile).where(
+                IndexedFile.file_path.like(prefix + "%"),
+                IndexedFile.chunk_count == 0,
+                IndexedFile.parse_error.is_not(None),
+            )
+        )).scalar() or 0
+        if failed_count and index_status != "error":
+            index_error = f"{failed_count} file(s) failed to index"
 
         # Calculate file type stats from indexed_files + filesystem
         file_type_stats = await _get_file_type_stats(fs, db, path)
@@ -131,7 +145,11 @@ async def get_item_details(
             select(IndexedFile).where(IndexedFile.file_path == path)
         )
         indexed_file = result.scalar_one_or_none()
-        if indexed_file and indexed_file.chunk_count != 0:
+        if indexed_file and indexed_file.parse_error:
+            index_error = indexed_file.parse_error
+        if indexed_file and indexed_file.chunk_count == 0 and indexed_file.parse_error:
+            index_status = "error"
+        elif indexed_file and indexed_file.chunk_count != 0:
             index_status = "indexing" if indexed_file.chunk_count < 0 else "indexed"
             chunk_count = abs(indexed_file.chunk_count)
             indexed_at = indexed_file.indexed_at.isoformat() if indexed_file.indexed_at else None
@@ -147,6 +165,7 @@ async def get_item_details(
         folder_enabled=folder_enabled,
         search_active=search_active,
         index_status=index_status,
+        index_error=index_error,
         file_type_stats=file_type_stats,
         chunk_count=chunk_count,
         indexed_at=indexed_at,
@@ -195,6 +214,8 @@ async def _get_file_type_stats(fs: Filesystem, db: DB, folder_path: str) -> list
     # Group by extension
     indexed_by_ext: dict[str, tuple[int, int]] = defaultdict(lambda: (0, 0))
     for file_path, chunks in result.all():
+        if chunks == 0:
+            continue  # failed to index (see IndexedFile.parse_error)
         ext = Path(file_path).suffix.lower() if Path(file_path).suffix else "(no extension)"
         count, total_chunks = indexed_by_ext[ext]
         indexed_by_ext[ext] = (count + 1, total_chunks + abs(chunks))
