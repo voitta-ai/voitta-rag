@@ -19,11 +19,13 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 # Pinned to 3.0.9, the last MinerU release under AGPL-3.0 (later releases use
 # the MinerU Open Source License). CPU torch keeps the image smaller; models
 # download on the first PDF parse into the Hugging Face cache volume.
+# six: MinerU's OCR code imports it without declaring it (only arrives
+# transitively, e.g. via python-dateutil, and not in every resolution).
 RUN --mount=type=cache,target=/root/.cache/pip \
     python3 -m venv /app/.mineru-venv \
     && /app/.mineru-venv/bin/pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision \
-    && /app/.mineru-venv/bin/pip install "mineru[pipeline]==3.0.9" \
-    && /app/.mineru-venv/bin/python -c "from mineru.cli.common import do_parse, read_fn"
+    && /app/.mineru-venv/bin/pip install "mineru[pipeline]==3.0.9" six \
+    && /app/.mineru-venv/bin/python -c "from mineru.cli.common import do_parse, read_fn; import mineru.model.utils.tools.infer.predict_det"
 COPY scripts/mineru_parse.py scripts/
 
 # Copy source and install package (fast — deps already cached)
