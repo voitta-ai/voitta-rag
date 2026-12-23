@@ -12,6 +12,8 @@ import time
 from pathlib import Path
 from typing import Generator
 
+import pymupdf as fitz
+
 from .base import BaseParser, ParserResult
 from ...config import get_settings
 
@@ -56,14 +58,10 @@ def get_bucket_settings() -> tuple[int, int]:
 def get_pdf_page_count(file_path: Path) -> int:
     """Get the number of pages in a PDF."""
     try:
-        import fitz  # PyMuPDF
         doc = fitz.open(file_path)
         count = len(doc)
         doc.close()
         return count
-    except ImportError:
-        pdf_logger.warning("PyMuPDF not installed in main env, cannot get page count")
-        return -1
     except Exception as e:
         pdf_logger.warning(f"Could not get page count: {e}")
         return -1
@@ -75,12 +73,6 @@ def split_pdf(input_path: Path, output_dir: Path, pages_per_bucket: int) -> list
     Returns list of (bucket_path, start_page, end_page) tuples.
     Pages are 1-indexed for display.
     """
-    try:
-        import fitz  # PyMuPDF
-    except ImportError:
-        pdf_logger.error("PyMuPDF not installed - cannot split PDF")
-        return []
-
     doc = fitz.open(input_path)
     total_pages = len(doc)
     buckets = []

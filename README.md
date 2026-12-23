@@ -186,7 +186,7 @@ PDFs are parsed by [MinerU](https://github.com/opendatalab/MinerU), which runs i
 - **Docker:** the image builds `.mineru-venv` with MinerU 3.0.9 and CPU-only PyTorch. That adds about 3 GB to the image. MinerU 3.0.9 is the last release under AGPL-3.0, the same licence as voitta-rag; later releases use the MinerU Open Source License.
 - **Local:** run `make mineru-install` once. It needs Python 3.10–3.13 (default `python3.12`; override with `MINERU_PYTHON=python3.13`). Without it, every PDF fails with "MinerU venv not found".
 - **First parse:** MinerU downloads its models (about 1.1 GB) from Hugging Face on the first PDF, so the first parse takes a few minutes. In Docker they go to the mounted `MODEL_CACHE_DIR` (default `~/.cache/huggingface`), so they survive rebuilds.
-- **Speed:** on CPU, expect roughly 20 seconds for a one-page scanned letter (measured in Docker on Apple Silicon); long documents scale with page count. PDFs longer than `PDF_PAGES_PER_BUCKET` pages (default 20) are parsed in parts.
+- **Speed:** on CPU, expect roughly 20 seconds for a one-page scanned letter (measured in Docker on Apple Silicon); long documents scale with page count. PDFs of more than 1.2 × `PDF_PAGES_PER_BUCKET` pages (default 20, so more than 24 pages) are parsed in parts of that many pages, which keeps memory bounded on long scanned documents.
 
 A file that fails to index (any type) is marked **Failed** in the file browser with the reason in the tooltip and the details panel, and is not searchable. The folder stays "Indexed" and shows how many of its files failed; the MCP `list_indexed_folders` tool lists them under `failed_files`. Failed files are retried on the next sync.
 
