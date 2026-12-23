@@ -21,9 +21,11 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 # download on the first PDF parse into the Hugging Face cache volume.
 # six: MinerU's OCR code imports it without declaring it (only arrives
 # transitively, e.g. via python-dateutil, and not in every resolution).
+# torch pinned: 2.16 refuses MinerU's legacy (non-zip) OCR checkpoints under
+# weights_only=True, so every PDF fails to parse.
 RUN --mount=type=cache,target=/root/.cache/pip \
     python3 -m venv /app/.mineru-venv \
-    && /app/.mineru-venv/bin/pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision \
+    && /app/.mineru-venv/bin/pip install --index-url https://download.pytorch.org/whl/cpu torch==2.15.0 torchvision==0.29.2 \
     && /app/.mineru-venv/bin/pip install "mineru[pipeline]==3.0.9" six \
     && /app/.mineru-venv/bin/python -c "from mineru.cli.common import do_parse, read_fn; import mineru.model.utils.tools.infer.predict_det"
 COPY scripts/mineru_parse.py scripts/
