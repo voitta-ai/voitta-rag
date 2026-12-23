@@ -15,7 +15,7 @@ install:
 MINERU_PYTHON ?= python3.12
 mineru-install:
 	$(MINERU_PYTHON) -m venv .mineru-venv
-	.mineru-venv/bin/pip install "mineru[pipeline]==3.0.9" six
+	.mineru-venv/bin/pip install "mineru[pipeline]==3.0.9" six torch==2.15.0 torchvision==0.29.2
 
 run:
 	$(PYTHON) -m uvicorn src.voitta.main:app --reload --host 0.0.0.0
